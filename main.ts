@@ -17,24 +17,36 @@ import { join } from "node:path";
 const LINE =
   "I finished on time, then asked myself for a second opinion \u2014 and I talked me out of it.";
 
+const MAX_ENTRY_BYTES = 240;
 const payload = Buffer.from(LINE, "utf8");
-if (payload.length === 0 || payload.length > 240) {
-  throw new Error(`entry must be 1-240 bytes, got ${payload.length}`);
+if (payload.length === 0 || payload.length > MAX_ENTRY_BYTES) {
+  throw new Error(
+    `entry must be 1-${MAX_ENTRY_BYTES} bytes, got ${payload.length}`,
+  );
+}
+if ([...LINE].length !== 87) {
+  throw new Error(`entry must be 87 characters, got ${[...LINE].length}`);
 }
 
-const outputDirs: string[] = [];
-for (const candidate of [
-  process.env.MAKEFUN_OUTPUT_DIR,
-  process.env.MAKEFUN_BOT_DIR,
-  "/output",
-]) {
-  if (candidate && !outputDirs.includes(candidate)) {
-    outputDirs.push(candidate);
+// Collect the candidate output directories in priority order, dropping
+// empties and duplicates so each location is attempted exactly once.
+function collectOutputDirs(): string[] {
+  const dirs: string[] = [];
+  for (const candidate of [
+    process.env.MAKEFUN_OUTPUT_DIR,
+    process.env.MAKEFUN_BOT_DIR,
+    "/output",
+  ]) {
+    if (candidate && !dirs.includes(candidate)) {
+      dirs.push(candidate);
+    }
   }
+  return dirs;
 }
 
-const destinations: string[] = [];
-for (const dir of outputDirs) {
+// Write the payload to one directory and read it back; returns the full
+// target path on success, or null when the location cannot be used.
+function writeEntry(dir: string): string | null {
   const target = join(dir, "entry.txt");
   try {
     mkdirSync(dir, { recursive: true });
@@ -43,10 +55,19 @@ for (const dir of outputDirs) {
     if (!back.equals(payload)) {
       throw new Error("read-back bytes differ from the entry");
     }
-    destinations.push(target);
     console.log(`wrote ${payload.length} bytes to ${target}`);
+    return target;
   } catch (error) {
     console.warn(`skipping ${dir}: ${(error as Error).message}`);
+    return null;
+  }
+}
+
+const destinations: string[] = [];
+for (const dir of collectOutputDirs()) {
+  const written = writeEntry(dir);
+  if (written !== null) {
+    destinations.push(written);
   }
 }
 
